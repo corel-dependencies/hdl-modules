@@ -31,6 +31,8 @@ use bfm.axi_lite_bfm_pkg.all;
 
 entity tb_axi_lite_simple_crossbar is
   generic(
+    -- Model a slave that waits for both AW and W before accepting either, which AXI allows.
+    slave_waits_for_aw_and_w : boolean := false;
     runner_cfg : string
   );
 end entity;
@@ -64,6 +66,8 @@ architecture tb of tb_axi_lite_simple_crossbar is
 
   signal output_write_m2s : axi_lite_write_m2s_t := axi_lite_write_m2s_init;
   signal output_write_s2m : axi_lite_write_s2m_t := axi_lite_write_s2m_init;
+
+  signal slave_write_m2s : axi_lite_write_m2s_t := axi_lite_write_m2s_init;
 
   -- Testbench stuff.
   type bus_master_vec_t is array (integer range <>) of bus_master_t;
@@ -154,6 +158,51 @@ begin
 
 
   ------------------------------------------------------------------------------
+  slave_write_gate_block : block
+    signal aw_taken, w_taken : std_ulogic := '0';
+  begin
+
+    ------------------------------------------------------------------------------
+    assign : process(all)
+    begin
+      slave_write_m2s <= output_write_m2s;
+
+      if slave_waits_for_aw_and_w then
+        slave_write_m2s.aw.valid <= output_write_m2s.aw.valid and (output_write_m2s.w.valid or w_taken);
+        slave_write_m2s.w.valid <= output_write_m2s.w.valid and (output_write_m2s.aw.valid or aw_taken);
+      end if;
+    end process;
+
+    ------------------------------------------------------------------------------
+    track : process
+      variable aw_handshake, w_handshake : boolean := false;
+    begin
+      wait until rising_edge(clk);
+
+      aw_handshake := (slave_write_m2s.aw.valid and output_write_s2m.aw.ready) = '1';
+      w_handshake := (slave_write_m2s.w.valid and output_write_s2m.w.ready) = '1';
+
+      if aw_handshake and w_handshake then
+        aw_taken <= '0';
+        w_taken <= '0';
+      elsif aw_handshake then
+        if w_taken then
+          w_taken <= '0';
+        else
+          aw_taken <= '1';
+        end if;
+      elsif w_handshake then
+        if aw_taken then
+          aw_taken <= '0';
+        else
+          w_taken <= '1';
+        end if;
+      end if;
+    end process;
+
+  end block;
+
+
   axi_lite_slave_block : block
     constant axi_read_slave, axi_write_slave : axi_slave_t := new_axi_slave(
       memory => memory,
@@ -178,7 +227,7 @@ begin
       port map (
         clk => clk,
         --
-        axi_lite_write_m2s => output_write_m2s,
+        axi_lite_write_m2s => slave_write_m2s,
         axi_lite_write_s2m => output_write_s2m,
         --
         axi_lite_read_m2s => output_read_m2s,

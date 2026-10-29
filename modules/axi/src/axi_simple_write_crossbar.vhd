@@ -14,6 +14,8 @@
 -- locked on that port until it has finished it's write (``W``) transactions and write
 -- response (``B``) transaction. After that, the crossbar moves on to do a new address transaction
 -- on, possibly, another port.
+-- The ``AW`` and ``W`` channels of the selected port are let through together, since a slave may
+-- wait for both ``AWVALID`` and ``WVALID`` before asserting ``AWREADY``.
 --
 -- Due to this it has a very small logic footprint but will never reach full
 -- utilization of the data channels.
@@ -52,8 +54,9 @@ architecture a of axi_simple_write_crossbar is
 
   signal input_select : natural range input_ports_m2s'range := 0;
 
-  type state_t is (idle, wait_for_aw_done, wait_for_w_done, wait_for_b_done);
+  type state_t is (idle, wait_for_aw_and_w_done, wait_for_b_done);
   signal state : state_t := idle;
+  signal aw_done, w_done : std_ulogic := '0';
 
   signal let_aw_through, let_w_through, let_b_through : std_ulogic := '0';
 
@@ -61,6 +64,7 @@ begin
 
   ----------------------------------------------------------------------------
   select_input : process
+    variable aw_done_now, w_done_now : std_ulogic := '0';
   begin
     wait until rising_edge(clk);
 
@@ -69,19 +73,21 @@ begin
         for input_select_next in input_ports_m2s'range loop
           if input_ports_m2s(input_select_next).aw.valid then
             input_select <= input_select_next;
-            state <= wait_for_aw_done;
+            state <= wait_for_aw_and_w_done;
           end if;
         end loop;
 
-      when wait_for_aw_done =>
-        -- We know that 'valid' is high, otherwise we would not have gone to this state, so we
-        -- don't have to include it in the condition.
-        if output_s2m.aw.ready then
-          state <= wait_for_w_done;
-        end if;
+        aw_done <= '0';
+        w_done <= '0';
 
-      when wait_for_w_done =>
-        if output_s2m.w.ready and output_m2s.w.valid and output_m2s.w.last then
+      when wait_for_aw_and_w_done =>
+        aw_done_now := aw_done or (output_m2s.aw.valid and output_s2m.aw.ready);
+        w_done_now := w_done or (output_m2s.w.valid and output_s2m.w.ready and output_m2s.w.last);
+
+        aw_done <= aw_done_now;
+        w_done <= w_done_now;
+
+        if aw_done_now and w_done_now then
           state <= wait_for_b_done;
         end if;
 
@@ -89,15 +95,14 @@ begin
         if output_m2s.b.ready and output_s2m.b.valid then
           state <= idle;
         end if;
-
     end case;
   end process;
 
   -- If these were registers set in the process above instead, it would save a little bit of
   -- logical depth in the combinatorial assignment below.
   -- Since it would be one LUT input rather than two.
-  let_aw_through <= to_sl(state = wait_for_aw_done);
-  let_w_through <= to_sl(state = wait_for_w_done);
+  let_aw_through <= to_sl(state = wait_for_aw_and_w_done) and not aw_done;
+  let_w_through <= to_sl(state = wait_for_aw_and_w_done) and not w_done;
   let_b_through <= to_sl(state = wait_for_b_done);
 
 

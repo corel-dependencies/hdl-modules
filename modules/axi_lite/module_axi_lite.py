@@ -49,6 +49,12 @@ class Module(BaseModule):
         tb.test("read_from_non_existent_slave_base_address").set_generic("use_axi_lite_bfm", False)
         tb.test("write_to_non_existent_slave_base_address").set_generic("use_axi_lite_bfm", False)
 
+        tb = vunit_proj.library(self.library_name).test_bench("tb_axi_lite_simple_crossbar")
+        for slave_waits_for_aw_and_w in [True, False]:
+            self.add_vunit_config(
+                tb, generics={"slave_waits_for_aw_and_w": slave_waits_for_aw_and_w}
+            )
+
         tb = vunit_proj.library(self.library_name).test_bench("tb_axi_lite_pkg")
         for test in tb.get_tests():
             if test.name in ["test_slv_conversion", "test_axi_lite_strb"]:
