@@ -14,7 +14,7 @@ include-package-data = false
 find = {include = ["hdl_modules*"]}
 
 [tool.setuptools.package-data]
-"*" = ["*.vhd", "*.tcl"]
+"*" = ["*.vhd", "*.tcl", "*.toml"]
 
 
 # ------------------------------------------------------------------------------
